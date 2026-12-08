@@ -943,6 +943,7 @@
       padding: 16px 16px env(safe-area-inset-bottom);
       animation: modalSlide 0.18s ease-out;
       box-shadow: 0 -4px 16px rgba(0,0,0,0.12);
+      touch-action: manipulation;
     }
 
     /* Floating Action Buttons Group (Centered) */
@@ -1410,6 +1411,9 @@
       text-align: center;
       cursor: pointer;
       transition: all 0.15s;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
     }
 
     .lamp-choice.selected {
@@ -1436,6 +1440,9 @@
       font-weight: 800;
       cursor: pointer;
       text-align: center;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
     }
 
     .quick-pill:active {
@@ -1448,6 +1455,7 @@
       grid-template-columns: repeat(3, 1fr);
       gap: 6px;
       margin-bottom: 12px;
+      touch-action: manipulation;
     }
 
     .key-cell {
@@ -1461,6 +1469,8 @@
       cursor: pointer;
       text-align: center;
       user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
     }
 
     .key-cell:active {
@@ -1477,6 +1487,7 @@
       font-size: 15px;
       font-weight: 800;
       cursor: pointer;
+      touch-action: manipulation;
     }
 
     /* Navigation Bar */
