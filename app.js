@@ -262,8 +262,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
 
     window.unlockSongSpoiler = function(songId, isAlpha) {
       if (!songId) return;
-      const targetLabel = isAlpha ? 'この追加譜面（IV-α）' : 'この楽曲';
-      if (!confirm(targetLabel + 'のネタバレを解除して曲名・難易度を表示しますか？\n※画面下部の「💾 保存する」で確定（破棄で元に戻せます）')) {
+      if (!confirm('この楽曲のネタバレを解除して曲名・難易度を表示しますか？\n※画面下部の「💾 保存する」で確定（破棄で元に戻せます）')) {
         return;
       }
       let changed = false;
@@ -391,8 +390,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
     const DIFF_SORT_ORDER = { 'IV-α': 0, 'IV': 1, 'III': 2, 'II': 3, 'I': 4 };
 
     function compareDefaultOrder(a, b) {
-      const diffA = a.diff !== undefined ? a.diff : a[2];
-      const diffB = b.diff !== undefined ? b.diff : b[2];
+      const diffA = a.isSpoilerMasked ? 'IV' : (a.diff !== undefined ? a.diff : a[2]);
+      const diffB = b.isSpoilerMasked ? 'IV' : (b.diff !== undefined ? b.diff : b[2]);
       const dA = DIFF_SORT_ORDER[diffA] !== undefined ? DIFF_SORT_ORDER[diffA] : 99;
       const dB = DIFF_SORT_ORDER[diffB] !== undefined ? DIFF_SORT_ORDER[diffB] : 99;
       if (dA !== dB) return dA - dB;
@@ -985,9 +984,13 @@ const DEFAULT_AP_PLUS_RECORDS = []
         }
       });
 
-      // Exclusivity rule for Rating
+      // Exclusivity rule for Rating (skip spoiler-protected IV-α so IV does not show "(IV除外)")
+      const spoilerVisMap = getSongSpoilerVisibilityMap();
       for (const [songId, diffs] of Object.entries(songDiffMap)) {
         if (diffs['IV'] && diffs['IV-α']) {
+          const alphaVis = spoilerVisMap.get(getSpoilerUnitKey(songId, 'IV-α')) || 'visible';
+          if (alphaVis !== 'visible') continue;
+
           const ivRate = diffs['IV'].rawRating;
           const ivAlphaRate = diffs['IV-α'].rawRating;
 
@@ -1670,7 +1673,10 @@ const DEFAULT_AP_PLUS_RECORDS = []
             if (!matchPack && !matchVer) return;
           }
           seenSpoilerSongIds.add(unitKey);
-          list.push(Object.assign({}, c, { isSpoilerMasked: true }));
+          const repChart = (c.diff !== 'IV-α' && currentCalc.chartMap[c.songId + '_IV'])
+            ? currentCalc.chartMap[c.songId + '_IV']
+            : c;
+          list.push(Object.assign({}, repChart, { isSpoilerMasked: true }));
           return;
         }
 
