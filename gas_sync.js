@@ -165,7 +165,7 @@ function writeSongsSheet(ss, songs) {
     'III_total_notes', 'III_slide_notes',
     'IV_total_notes', 'IV_slide_notes',
     'IV-α_total_notes', 'IV-α_slide_notes',
-    'ネタバレ'
+    'ネタバレ_I-IV', 'ネタバレ_IV-α'
   ];
   const rows = [headers];
 
@@ -177,6 +177,7 @@ function writeSongsSheet(ss, songs) {
     const titleAlphaStr = (rawTitleAlpha && rawTitleAlpha !== s.title) ? safeFormatTitleForSheet(rawTitleAlpha) : '';
     const isEndOfSale = (s.endOfSale === 1 || s.endOfSale === true || String(s.endOfSale) === '1') ? 1 : 0;
     const spoilerVal = (s.spoiler !== undefined && s.spoiler !== null && s.spoiler !== '' && !isNaN(s.spoiler) && Number(s.spoiler) > 0) ? Math.floor(Number(s.spoiler)) : '';
+    const spoilerAlphaVal = (s.spoilerAlpha !== undefined && s.spoilerAlpha !== null && s.spoilerAlpha !== '' && !isNaN(s.spoilerAlpha) && Number(s.spoilerAlpha) > 0) ? Math.floor(Number(s.spoilerAlpha)) : '';
     rows.push([
       orderNo,
       titleStr,
@@ -205,7 +206,8 @@ function writeSongsSheet(ss, songs) {
       d['IV'] ? (d['IV'].slideNotes || '') : '',
       d['IV-α'] ? (d['IV-α'].totalNotes || '') : '',
       d['IV-α'] ? (d['IV-α'].slideNotes || '') : '',
-      spoilerVal
+      spoilerVal,
+      spoilerAlphaVal
     ]);
   });
 
@@ -215,7 +217,7 @@ function writeSongsSheet(ss, songs) {
     sheet.getRange(1, 1, rows.length, headers.length).setValues(rows);
     sheet.getRange(1, 1, rows.length, 1).setHorizontalAlignment('center');
     sheet.getRange(1, 6, rows.length, 1).setHorizontalAlignment('center');
-    sheet.getRange(1, 28, rows.length, 1).setHorizontalAlignment('center');
+    sheet.getRange(1, 28, rows.length, 2).setHorizontalAlignment('center');
   } else {
     sheet.getRange(1, 1, 1, headers.length).setValues(rows);
   }
@@ -260,7 +262,8 @@ function readSongsSheet(ss) {
   const colSlideIV = headers.findIndex(h => /^(IV_slide_notes|IV_slide)$/i.test(h));
   const colTotalIVAlpha = headers.findIndex(h => /^(IV-α_total_notes|IV-a_total_notes|IV-α_total|IV-a_total)$/i.test(h));
   const colSlideIVAlpha = headers.findIndex(h => /^(IV-α_slide_notes|IV-a_slide_notes|IV-α_slide|IV-a_slide)$/i.test(h));
-  const colSpoiler = headers.findIndex(h => /^(ネタバレ|spoiler|ネタバレフラグ)$/i.test(h));
+  const colSpoilerBase = headers.findIndex(h => /^(ネタバレ_I-IV|ネタバレ_I~IV|ネタバレ_1-4|spoiler_base|spoilerBase|ネタバレ|spoiler|ネタバレフラグ)$/i.test(h));
+  const colSpoilerAlpha = headers.findIndex(h => /^(ネタバレ_IV-α|ネタバレ_IV-a|spoiler_alpha|spoilerAlpha)$/i.test(h));
 
   const hasOrderCol = colOrder !== -1;
   const idxTitle = colTitle !== -1 ? colTitle : (hasOrderCol ? 1 : 0);
@@ -307,10 +310,18 @@ function readSongsSheet(ss) {
     }
 
     let spoiler = 0;
-    if (colSpoiler !== -1) {
-      const spVal = row[colSpoiler];
+    if (colSpoilerBase !== -1) {
+      const spVal = row[colSpoilerBase];
       if (spVal !== '' && spVal !== null && spVal !== undefined && !isNaN(spVal) && Number(spVal) > 0) {
         spoiler = Math.floor(Number(spVal));
+      }
+    }
+
+    let spoilerAlpha = 0;
+    if (colSpoilerAlpha !== -1) {
+      const spAlphaVal = row[colSpoilerAlpha];
+      if (spAlphaVal !== '' && spAlphaVal !== null && spAlphaVal !== undefined && !isNaN(spAlphaVal) && Number(spAlphaVal) > 0) {
+        spoilerAlpha = Math.floor(Number(spAlphaVal));
       }
     }
 
@@ -357,6 +368,7 @@ function readSongsSheet(ss) {
       songId: String((disp && disp[idxSongId]) || row[idxSongId] || ('song_' + i)),
       endOfSale: endOfSale,
       spoiler: spoiler,
+      spoilerAlpha: spoilerAlpha,
       diffs: diffs
     });
   }

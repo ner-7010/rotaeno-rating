@@ -183,6 +183,18 @@ const DEFAULT_AP_PLUS_RECORDS = []
       return n > 0 ? n : 0;
     }
 
+    function getSpoilerUnitKey(songId, diff) {
+      return String(songId || '') + (diff === 'IV-α' ? '::IV-α' : '::BASE');
+    }
+
+    function getChartSpoilerFromSongObj(song, diff) {
+      if (!song) return 0;
+      if (diff === 'IV-α') {
+        return normalizeSpoilerVal(song.spoilerAlpha);
+      }
+      return normalizeSpoilerVal(song.spoiler);
+    }
+
     function formatSpoilerTitle(title) {
       const str = String(title || '').trim();
       const chars = Array.from(str);
@@ -193,33 +205,35 @@ const DEFAULT_AP_PLUS_RECORDS = []
     function getSongSpoilerVisibilityMap() {
       const visibilityMap = new Map();
       if (!spoilerProtectionEnabled) {
-        masterSongs.forEach(t => visibilityMap.set(t[7], 'visible'));
+        masterSongs.forEach(t => visibilityMap.set(getSpoilerUnitKey(t[7], t[2]), 'visible'));
         return visibilityMap;
       }
 
-      // パック単位で楽曲の spoiler 段階とスコア有無を集計
-      const packSongsMap = new Map();
+      // パック単位で「I〜IV枠」と「IV-α枠」を分離して spoiler 段階とスコア有無を集計
+      const packUnitsMap = new Map();
       masterSongs.forEach(t => {
         const songId = t[7];
+        const diff = t[2];
+        const unitKey = getSpoilerUnitKey(songId, diff);
         const pack = t[6] || DEFAULT_PACK;
         const chartId = t[0];
         const sp = normalizeSpoilerVal(t[15]);
         const rec = userScores[chartId];
         const chartHasScore = !!(rec && (rec.score > 0 || rec.status));
 
-        if (!packSongsMap.has(pack)) packSongsMap.set(pack, new Map());
-        const songMap = packSongsMap.get(pack);
-        if (!songMap.has(songId)) {
-          songMap.set(songId, { songId, spoiler: sp, hasScore: chartHasScore });
+        if (!packUnitsMap.has(pack)) packUnitsMap.set(pack, new Map());
+        const unitMap = packUnitsMap.get(pack);
+        if (!unitMap.has(unitKey)) {
+          unitMap.set(unitKey, { unitKey, spoiler: sp, hasScore: chartHasScore });
         } else {
-          const entry = songMap.get(songId);
+          const entry = unitMap.get(unitKey);
           if (sp > entry.spoiler) entry.spoiler = sp;
           if (chartHasScore) entry.hasScore = true;
         }
       });
 
-      packSongsMap.forEach(songMap => {
-        const entries = Array.from(songMap.values());
+      packUnitsMap.forEach(unitMap => {
+        const entries = Array.from(unitMap.values());
         let minPendingStage = Infinity;
         entries.forEach(e => {
           if (e.spoiler > 0 && e.spoiler < minPendingStage) {
@@ -232,13 +246,13 @@ const DEFAULT_AP_PLUS_RECORDS = []
 
         entries.forEach(e => {
           if (e.spoiler === 0) {
-            visibilityMap.set(e.songId, 'visible');
+            visibilityMap.set(e.unitKey, 'visible');
           } else if (e.spoiler === 1) {
-            visibilityMap.set(e.songId, 'spoiler');
+            visibilityMap.set(e.unitKey, 'spoiler');
           } else if (e.spoiler === minPendingStage && allUnlockedPlayed) {
-            visibilityMap.set(e.songId, 'spoiler');
+            visibilityMap.set(e.unitKey, 'spoiler');
           } else {
-            visibilityMap.set(e.songId, 'hidden');
+            visibilityMap.set(e.unitKey, 'hidden');
           }
         });
       });
@@ -246,14 +260,16 @@ const DEFAULT_AP_PLUS_RECORDS = []
       return visibilityMap;
     }
 
-    window.unlockSongSpoiler = function(songId) {
+    window.unlockSongSpoiler = function(songId, isAlpha) {
       if (!songId) return;
-      if (!confirm('この楽曲のネタバレを解除して曲名・難易度を表示しますか？\n※画面下部の「💾 保存する」で確定（破棄で元に戻せます）')) {
+      const targetLabel = isAlpha ? 'この追加譜面（IV-α）' : 'この楽曲';
+      if (!confirm(targetLabel + 'のネタバレを解除して曲名・難易度を表示しますか？\n※画面下部の「💾 保存する」で確定（破棄で元に戻せます）')) {
         return;
       }
       let changed = false;
       masterSongs.forEach(t => {
-        if (t[7] === songId && normalizeSpoilerVal(t[15]) > 0) {
+        const matchesDiffGroup = isAlpha ? (t[2] === 'IV-α') : (t[2] !== 'IV-α');
+        if (t[7] === songId && matchesDiffGroup && normalizeSpoilerVal(t[15]) > 0) {
           t[15] = 0;
           changed = true;
         }
@@ -273,7 +289,6 @@ const DEFAULT_AP_PLUS_RECORDS = []
 
       const isNumericBase = typeof insertAfterTitleOrBaseId === 'number';
       const insertAfterTitle = typeof insertAfterTitleOrBaseId === 'string' ? insertAfterTitleOrBaseId : '';
-      const spVal = normalizeSpoilerVal(song.spoiler);
 
       diffKeys.forEach((diff, idx) => {
         const d = song.diffs[diff];
@@ -298,7 +313,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
           initId,
           (d.totalNotes !== undefined && !isNaN(d.totalNotes)) ? Number(d.totalNotes) : 0,
           (d.slideNotes !== undefined && !isNaN(d.slideNotes)) ? Number(d.slideNotes) : 0,
-          spVal
+          getChartSpoilerFromSongObj(song, diff)
         ]);
       });
       return tuples;
@@ -319,14 +334,17 @@ const DEFAULT_AP_PLUS_RECORDS = []
             pack: t[6],
             version: t[11],
             endOfSale: t[8] || 0,
-            spoiler: spVal,
+            spoiler: 0,
+            spoilerAlpha: 0,
             initId: (t[12] !== undefined && !isNaN(t[12])) ? Number(t[12]) : 999999,
             diffs: {}
           });
         }
         const group = map.get(songId);
-        if (spVal > (group.spoiler || 0)) {
-          group.spoiler = spVal;
+        if (t[2] === 'IV-α') {
+          if (spVal > (group.spoilerAlpha || 0)) group.spoilerAlpha = spVal;
+        } else {
+          if (spVal > (group.spoiler || 0)) group.spoiler = spVal;
         }
         if (t[2] !== 'IV-α') {
           group.title = chartTitle;
@@ -1531,8 +1549,9 @@ const DEFAULT_AP_PLUS_RECORDS = []
     function renderSongRow(c) {
       if (c.isSpoilerMasked) {
         const maskedTitle = formatSpoilerTitle(c.title);
+        const isAlphaArg = c.diff === 'IV-α' ? 'true' : 'false';
         return (
-          '<div class="song-row song-card spoiler-card" onclick="unlockSongSpoiler(\'' + escapeHtml(c.songId) + '\')">' +
+          '<div class="song-row song-card spoiler-card" onclick="unlockSongSpoiler(\'' + escapeHtml(c.songId) + '\', ' + isAlphaArg + ')">' +
             '<div class="song-left-col">' +
               '<div class="diff-badge diff-spoiler">' +
                 '<div>?</div>' +
@@ -1636,11 +1655,12 @@ const DEFAULT_AP_PLUS_RECORDS = []
       Object.values(currentCalc.chartMap).forEach(c => {
         if (!showDeleted && c.endOfSale === 1) return;
 
-        const vis = visibilityMap.get(c.songId) || 'visible';
+        const unitKey = getSpoilerUnitKey(c.songId, c.diff);
+        const vis = visibilityMap.get(unitKey) || 'visible';
         if (vis === 'hidden') return;
 
         if (vis === 'spoiler') {
-          if (seenSpoilerSongIds.has(c.songId)) return;
+          if (seenSpoilerSongIds.has(unitKey)) return;
           if (hasDifficultyOrLevelOrConstFilter) return;
           if (filterScoreMin !== null || filterScoreMax !== null) return;
           if (filterStatus === 'FILLED' || filterStatus === 'B40') return;
@@ -1649,7 +1669,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
             const matchVer = c.version.toLowerCase().includes(q);
             if (!matchPack && !matchVer) return;
           }
-          seenSpoilerSongIds.add(c.songId);
+          seenSpoilerSongIds.add(unitKey);
           list.push(Object.assign({}, c, { isSpoilerMasked: true }));
           return;
         }
@@ -2491,7 +2511,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
       const eligibleCharts = ivCharts.filter(c => {
         const id = c[0];
         if (id === editingChartId) return true;
-        if ((visMap.get(c[7]) || 'visible') !== 'visible') return false;
+        if ((visMap.get(getSpoilerUnitKey(c[7], c[2])) || 'visible') !== 'visible') return false;
         if (recordedChartIds.has(id)) return false;
         const s = userScores[id];
         return s && (s.score === THEORY_SCORE || s.status === 'AP+');
@@ -3304,7 +3324,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
       }
       if (songDatalist) {
         const visMap = getSongSpoilerVisibilityMap();
-        const ivSongs = masterSongs.filter(s => s[2] === 'IV' && (visMap.get(s[7]) || 'visible') === 'visible');
+        const ivSongs = masterSongs.filter(s => s[2] === 'IV' && (visMap.get(getSpoilerUnitKey(s[7], s[2])) || 'visible') === 'visible');
         ivSongs.sort((a, b) => a[12] - b[12]);
         const seenTitles = new Set();
         const titles = [];
@@ -3315,7 +3335,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
           }
         });
         masterSongs.forEach(s => {
-          if ((visMap.get(s[7]) || 'visible') !== 'visible') return;
+          if ((visMap.get(getSpoilerUnitKey(s[7], s[2])) || 'visible') !== 'visible') return;
           if (!seenTitles.has(s[1])) {
             seenTitles.add(s[1]);
             titles.push(s[1]);
@@ -3622,10 +3642,12 @@ const DEFAULT_AP_PLUS_RECORDS = []
       const groups = getSongGroups(masterSongs);
       const visMap = getSongSpoilerVisibilityMap();
       const matched = groups.filter(g => {
-        if ((visMap.get(g.songId) || 'visible') !== 'visible') return false;
-        const alphaTitle = getChartTitleFromSongObj(g, 'IV-α');
+        const baseVis = visMap.get(getSpoilerUnitKey(g.songId, 'IV')) || 'visible';
+        if (baseVis !== 'visible') return false;
+        const alphaVis = visMap.get(getSpoilerUnitKey(g.songId, 'IV-α')) || 'visible';
+        const alphaTitle = (alphaVis === 'visible') ? getChartTitleFromSongObj(g, 'IV-α') : '';
         return g.title.toLowerCase().includes(query) ||
-          alphaTitle.toLowerCase().includes(query) ||
+          (alphaTitle && alphaTitle.toLowerCase().includes(query)) ||
           (g.pack && g.pack.toLowerCase().includes(query));
       });
 
@@ -3637,8 +3659,10 @@ const DEFAULT_AP_PLUS_RECORDS = []
       const displayList = matched.slice(0, 30);
       let html = '';
       displayList.forEach(song => {
+        const alphaVis = visMap.get(getSpoilerUnitKey(song.songId, 'IV-α')) || 'visible';
         const diffChips = [];
         DIFF_KEYS_ASC.forEach(diff => {
+          if (diff === 'IV-α' && alphaVis !== 'visible') return;
           if (song.diffs && song.diffs[diff]) {
             const d = song.diffs[diff];
             const chipClass = diff === 'IV-α' ? 'chip-IV-alpha' : 'chip-' + diff;
@@ -3648,8 +3672,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
         });
 
         const endOfSaleBadge = song.endOfSale === 1 ? ' <span style="color:#dc2626; font-size:11px; font-weight:800;">(販売終了)</span>' : '';
-        const alphaTitle = getChartTitleFromSongObj(song, 'IV-α');
-        const titleDisplay = (alphaTitle && alphaTitle !== song.title && song.diffs && song.diffs['IV-α'])
+        const alphaTitle = (alphaVis === 'visible') ? getChartTitleFromSongObj(song, 'IV-α') : '';
+        const titleDisplay = (alphaVis === 'visible' && alphaTitle && alphaTitle !== song.title && song.diffs && song.diffs['IV-α'])
           ? (escapeHtml(song.title) + ' <span style="font-size:11px; color:var(--color-primary);">/ IV-α: ' + escapeHtml(alphaTitle) + '</span>')
           : escapeHtml(song.title);
 
@@ -4086,18 +4110,15 @@ const DEFAULT_AP_PLUS_RECORDS = []
       // ネタバレ対象曲の検出（ネタバレ防止ON時のみ警告・3択を表示）
       const spoilerPacks = [];
       detectedNew.forEach(s => {
-        if (normalizeSpoilerVal(s.spoiler) > 0) {
+        if (isOfficialNewSongSpoiler(s)) {
           const p = s.pack || DEFAULT_PACK;
           if (!spoilerPacks.includes(p)) spoilerPacks.push(p);
         }
       });
       detectedMod.forEach(m => {
-        if (normalizeSpoilerVal(m.song.spoiler) > 0) {
-          const hasLocalSpoiler = m.existingTuples.some(t => normalizeSpoilerVal(t[15]) > 0);
-          if (hasLocalSpoiler) {
-            const p = m.song.pack || DEFAULT_PACK;
-            if (!spoilerPacks.includes(p)) spoilerPacks.push(p);
-          }
+        if (isOfficialModSongSpoiler(m)) {
+          const p = m.song.pack || DEFAULT_PACK;
+          if (!spoilerPacks.includes(p)) spoilerPacks.push(p);
         }
       });
 
@@ -4130,12 +4151,19 @@ const DEFAULT_AP_PLUS_RECORDS = []
     }
 
     function isOfficialNewSongSpoiler(song) {
-      return normalizeSpoilerVal(song && song.spoiler) > 0;
+      return !!(song && (normalizeSpoilerVal(song.spoiler) > 0 || normalizeSpoilerVal(song.spoilerAlpha) > 0));
     }
 
     function isOfficialModSongSpoiler(m) {
-      if (!m || !m.song || normalizeSpoilerVal(m.song.spoiler) <= 0) return false;
-      return m.existingTuples.some(t => normalizeSpoilerVal(t[15]) > 0);
+      if (!m || !m.song) return false;
+      const hasLocalSpoiler = m.existingTuples.some(t => normalizeSpoilerVal(t[15]) > 0);
+      if (hasLocalSpoiler && (normalizeSpoilerVal(m.song.spoiler) > 0 || normalizeSpoilerVal(m.song.spoilerAlpha) > 0)) {
+        return true;
+      }
+      const addsSpoilerAlpha = Array.isArray(m.changes) &&
+        m.changes.some(c => c.field === 'diff_add' && c.diff === 'IV-α') &&
+        normalizeSpoilerVal(m.song.spoilerAlpha) > 0;
+      return addsSpoilerAlpha;
     }
 
     function renderOfficialUpdateDiffLists() {
@@ -4453,13 +4481,13 @@ const DEFAULT_AP_PLUS_RECORDS = []
           const songInitId = (song.initId !== undefined && !isNaN(song.initId))
             ? Number(song.initId)
             : (++maxInitId);
-          const spVal = shouldKeepSpoilerFlag ? normalizeSpoilerVal(song.spoiler) : 0;
 
           const diffKeys = DIFF_KEYS_DESC;
 
           diffKeys.forEach(diff => {
             const dObj = song.diffs && song.diffs[diff];
             if (!dObj || isNaN(dObj.constant)) return;
+            const spVal = shouldKeepSpoilerFlag ? getChartSpoilerFromSongObj(song, diff) : 0;
             masterSongs.push([
               song.songId + '_' + diff,
               getChartTitleFromSongObj(song, diff),
@@ -4528,7 +4556,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
             const exists = existingTuples.some(t => t[2] === diff);
             if (d && !isNaN(d.constant) && Number(d.constant) > 0 && !exists) {
               const baseTuple = existingTuples[0];
-              const spVal = shouldKeepSpoilerFlag ? normalizeSpoilerVal(baseTuple[15]) : 0;
+              const spVal = shouldKeepSpoilerFlag ? getChartSpoilerFromSongObj(officialSong, diff) : 0;
               const newTuple = [
                 baseTuple[7] + '_' + diff,
                 getChartTitleFromSongObj(officialSong, diff) || baseTuple[1],
@@ -5221,7 +5249,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
                   songInitId,
                   (diffObj.totalNotes !== undefined && !isNaN(diffObj.totalNotes)) ? Number(diffObj.totalNotes) : 0,
                   (diffObj.slideNotes !== undefined && !isNaN(diffObj.slideNotes)) ? Number(diffObj.slideNotes) : 0,
-                  normalizeSpoilerVal(song.spoiler)
+                  getChartSpoilerFromSongObj(song, diff)
                 ]);
               });
             });
@@ -5977,7 +6005,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
                   songInitId,
                   (d.totalNotes !== undefined && !isNaN(d.totalNotes)) ? Number(d.totalNotes) : 0,
                   (d.slideNotes !== undefined && !isNaN(d.slideNotes)) ? Number(d.slideNotes) : 0,
-                  spoilerProtectionEnabled ? normalizeSpoilerVal(song.spoiler) : 0
+                  spoilerProtectionEnabled ? getChartSpoilerFromSongObj(song, diff) : 0
                 ]);
               });
             });
