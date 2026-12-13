@@ -209,8 +209,9 @@ const DEFAULT_AP_PLUS_RECORDS = []
         return visibilityMap;
       }
 
-      // パック単位で「I〜IV枠」と「IV-α枠」を分離して spoiler 段階とスコア有無を集計
+      // パック単位で「I〜IV枠」と「IV-α枠」を分離して spoiler 段階を集計（プレイ済み判定は楽曲 songId 単位）
       const packUnitsMap = new Map();
+      const songHasAnyScoreMap = new Map();
       masterSongs.forEach(t => {
         const songId = t[7];
         const diff = t[2];
@@ -221,14 +222,17 @@ const DEFAULT_AP_PLUS_RECORDS = []
         const rec = userScores[chartId];
         const chartHasScore = !!(rec && (rec.score > 0 || rec.status));
 
+        if (chartHasScore) {
+          songHasAnyScoreMap.set(songId, true);
+        }
+
         if (!packUnitsMap.has(pack)) packUnitsMap.set(pack, new Map());
         const unitMap = packUnitsMap.get(pack);
         if (!unitMap.has(unitKey)) {
-          unitMap.set(unitKey, { unitKey, spoiler: sp, hasScore: chartHasScore });
+          unitMap.set(unitKey, { unitKey, songId, spoiler: sp });
         } else {
           const entry = unitMap.get(unitKey);
           if (sp > entry.spoiler) entry.spoiler = sp;
-          if (chartHasScore) entry.hasScore = true;
         }
       });
 
@@ -242,7 +246,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
         });
 
         const unlockedEntries = entries.filter(e => e.spoiler === 0);
-        const allUnlockedPlayed = unlockedEntries.length > 0 && unlockedEntries.every(e => e.hasScore);
+        const allUnlockedPlayed = unlockedEntries.length > 0 && unlockedEntries.every(e => !!songHasAnyScoreMap.get(e.songId));
 
         entries.forEach(e => {
           if (e.spoiler === 0) {
