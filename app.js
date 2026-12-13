@@ -260,15 +260,16 @@ const DEFAULT_AP_PLUS_RECORDS = []
       return visibilityMap;
     }
 
-    window.unlockSongSpoiler = function(songId, isAlpha) {
+    window.unlockSongSpoiler = function(songId, targetStage) {
       if (!songId) return;
       if (!confirm('この楽曲のネタバレを解除して曲名・難易度を表示しますか？\n※画面下部の「💾 保存する」で確定（破棄で元に戻せます）')) {
         return;
       }
+      const stageNum = normalizeSpoilerVal(targetStage);
       let changed = false;
       masterSongs.forEach(t => {
-        const matchesDiffGroup = isAlpha ? (t[2] === 'IV-α') : (t[2] !== 'IV-α');
-        if (t[7] === songId && matchesDiffGroup && normalizeSpoilerVal(t[15]) > 0) {
+        const curStage = normalizeSpoilerVal(t[15]);
+        if (t[7] === songId && curStage > 0 && (stageNum === 0 || curStage === stageNum)) {
           t[15] = 0;
           changed = true;
         }
@@ -1552,9 +1553,9 @@ const DEFAULT_AP_PLUS_RECORDS = []
     function renderSongRow(c) {
       if (c.isSpoilerMasked) {
         const maskedTitle = formatSpoilerTitle(c.title);
-        const isAlphaArg = c.diff === 'IV-α' ? 'true' : 'false';
+        const stageArg = normalizeSpoilerVal(c.spoiler);
         return (
-          '<div class="song-row song-card spoiler-card" onclick="unlockSongSpoiler(\'' + escapeHtml(c.songId) + '\', ' + isAlphaArg + ')">' +
+          '<div class="song-row song-card spoiler-card" onclick="unlockSongSpoiler(\'' + escapeHtml(c.songId) + '\', ' + stageArg + ')">' +
             '<div class="song-left-col">' +
               '<div class="diff-badge diff-spoiler">' +
                 '<div>?</div>' +
@@ -1663,7 +1664,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
         if (vis === 'hidden') return;
 
         if (vis === 'spoiler') {
-          if (seenSpoilerSongIds.has(unitKey)) return;
+          const spoilerStageKey = c.songId + '::STAGE_' + normalizeSpoilerVal(c.spoiler);
+          if (seenSpoilerSongIds.has(spoilerStageKey)) return;
           if (hasDifficultyOrLevelOrConstFilter) return;
           if (filterScoreMin !== null || filterScoreMax !== null) return;
           if (filterStatus === 'FILLED' || filterStatus === 'B40') return;
@@ -1672,9 +1674,10 @@ const DEFAULT_AP_PLUS_RECORDS = []
             const matchVer = c.version.toLowerCase().includes(q);
             if (!matchPack && !matchVer) return;
           }
-          seenSpoilerSongIds.add(unitKey);
-          const repChart = (c.diff !== 'IV-α' && currentCalc.chartMap[c.songId + '_IV'])
-            ? currentCalc.chartMap[c.songId + '_IV']
+          seenSpoilerSongIds.add(spoilerStageKey);
+          const ivChart = currentCalc.chartMap[c.songId + '_IV'];
+          const repChart = (ivChart && normalizeSpoilerVal(ivChart.spoiler) === normalizeSpoilerVal(c.spoiler))
+            ? ivChart
             : c;
           list.push(Object.assign({}, repChart, { isSpoilerMasked: true }));
           return;
