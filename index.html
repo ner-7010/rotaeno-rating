@@ -420,6 +420,16 @@
         </label>
       </div>
 
+      <!-- Section: Spoiler Protection Settings -->
+      <div class="settings-panel">
+        <h3>🙈 ネタバレ防止機能（メインストーリー等）</h3>
+        <p>ストーリー関連楽曲のアプデ取り込み時に曲名・難易度を伏せ、楽曲一覧ではスポイラー表示および進行度に応じた段階解放を行います。OFFにすると今後の取り込み時にネタバレ保護を行わず、すべての楽曲を通常表示します。</p>
+        <label class="setting-checkbox-label" style="display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; margin-top: 10px;">
+          <input type="checkbox" id="chkSpoilerProtection" checked>
+          <span>ネタバレ防止機能を有効にする（デフォルトON）</span>
+        </label>
+      </div>
+
             <!-- Section: Google Spreadsheet Sync (Moved upfront with persistent quick-action buttons) -->
       <div class="settings-panel gas-sync-panel">
         <div class="gas-sync-title-row">
@@ -1287,6 +1297,28 @@
 
         <!-- Diff Content List -->
         <div id="officialUpdateDiffContent" style="display: none;">
+          <!-- Spoiler Protection Gate Banner -->
+          <div id="officialUpdateSpoilerBanner" class="update-spoiler-banner" style="display: none;">
+            <div class="update-spoiler-header">
+              <span>⚠️ ストーリーネタバレを含みます</span>
+            </div>
+            <div class="update-spoiler-desc">
+              読み込み後、楽曲カードをタップして個別にネタバレ解除できます（データ管理タブから設定変更も可能です）。
+            </div>
+            <div class="update-spoiler-packs" id="officialUpdateSpoilerPacks"></div>
+            <div class="update-spoiler-choices">
+              <button type="button" class="spoiler-choice-btn active" id="btnSpoilerModeHide" data-mode="hide">
+                🙈 楽曲カードを表示しない（ネタバレ不可）
+              </button>
+              <button type="button" class="spoiler-choice-btn" id="btnSpoilerModeOnce" data-mode="once">
+                👁️ 楽曲カードを表示する（今回のみネタバレ可）
+              </button>
+              <button type="button" class="spoiler-choice-btn" id="btnSpoilerModeAlways" data-mode="always">
+                🔓 今後ネタバレ可（ネタバレ防止をOFF）
+              </button>
+            </div>
+          </div>
+
           <!-- Section 1: New Songs -->
           <div id="officialUpdateNewSection" style="margin-bottom: 18px;">
             <div class="update-section-title" style="color: #10b981;">

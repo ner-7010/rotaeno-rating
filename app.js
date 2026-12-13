@@ -16,6 +16,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
     const GAS_LAST_SYNC_KEY = 'rotaeno_gas_last_sync_v1';
     const AUTO_SYNC_KEY = 'rotaeno_auto_sync_v1';
     const THEME_PREF_KEY = 'rotaeno_theme_preference_v1';
+    const SPOILER_PROTECTION_KEY = 'rotaeno_spoiler_protection_v1';
     const POPUP_LAST_SEEN_ID_KEY = 'rotaeno_popup_last_seen_id_v1';
     const POPUP_LAST_FETCH_AT_KEY = 'rotaeno_popup_last_fetch_at_v1';
     const POPUP_SNOOZE_AT_KEY = 'rotaeno_popup_snooze_at_v1';
@@ -27,6 +28,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
     let userSheetUrl = localStorage.getItem(USER_SHEET_URL_KEY) || '';
     let gasAppUrl = localStorage.getItem(GAS_URL_KEY) || DEFAULT_GAS_ENDPOINT;
     let autoSyncEnabled = localStorage.getItem(AUTO_SYNC_KEY) === 'true';
+    let spoilerProtectionEnabled = localStorage.getItem(SPOILER_PROTECTION_KEY) !== 'false';
     let currentThemePref = localStorage.getItem(THEME_PREF_KEY) || 'light';
     if (currentThemePref === 'auto') {
       currentThemePref = 'light';
@@ -175,6 +177,95 @@ const DEFAULT_AP_PLUS_RECORDS = []
       return baseTitle;
     }
 
+    function normalizeSpoilerVal(val) {
+      if (val === undefined || val === null || val === '' || isNaN(val)) return 0;
+      const n = Math.floor(Number(val));
+      return n > 0 ? n : 0;
+    }
+
+    function formatSpoilerTitle(title) {
+      const str = String(title || '').trim();
+      const chars = Array.from(str);
+      if (chars.length <= 2) return '???';
+      return chars[0] + '••••';
+    }
+
+    function getSongSpoilerVisibilityMap() {
+      const visibilityMap = new Map();
+      if (!spoilerProtectionEnabled) {
+        masterSongs.forEach(t => visibilityMap.set(t[7], 'visible'));
+        return visibilityMap;
+      }
+
+      // パック単位で楽曲の spoiler 段階とスコア有無を集計
+      const packSongsMap = new Map();
+      masterSongs.forEach(t => {
+        const songId = t[7];
+        const pack = t[6] || DEFAULT_PACK;
+        const chartId = t[0];
+        const sp = normalizeSpoilerVal(t[15]);
+        const rec = userScores[chartId];
+        const chartHasScore = !!(rec && (rec.score > 0 || rec.status));
+
+        if (!packSongsMap.has(pack)) packSongsMap.set(pack, new Map());
+        const songMap = packSongsMap.get(pack);
+        if (!songMap.has(songId)) {
+          songMap.set(songId, { songId, spoiler: sp, hasScore: chartHasScore });
+        } else {
+          const entry = songMap.get(songId);
+          if (sp > entry.spoiler) entry.spoiler = sp;
+          if (chartHasScore) entry.hasScore = true;
+        }
+      });
+
+      packSongsMap.forEach(songMap => {
+        const entries = Array.from(songMap.values());
+        let minPendingStage = Infinity;
+        entries.forEach(e => {
+          if (e.spoiler > 0 && e.spoiler < minPendingStage) {
+            minPendingStage = e.spoiler;
+          }
+        });
+
+        const unlockedEntries = entries.filter(e => e.spoiler === 0);
+        const allUnlockedPlayed = unlockedEntries.length > 0 && unlockedEntries.every(e => e.hasScore);
+
+        entries.forEach(e => {
+          if (e.spoiler === 0) {
+            visibilityMap.set(e.songId, 'visible');
+          } else if (e.spoiler === 1) {
+            visibilityMap.set(e.songId, 'spoiler');
+          } else if (e.spoiler === minPendingStage && allUnlockedPlayed) {
+            visibilityMap.set(e.songId, 'spoiler');
+          } else {
+            visibilityMap.set(e.songId, 'hidden');
+          }
+        });
+      });
+
+      return visibilityMap;
+    }
+
+    window.unlockSongSpoiler = function(songId) {
+      if (!songId) return;
+      if (!confirm('この楽曲のネタバレを解除して曲名・難易度を表示しますか？\n※画面下部の「💾 保存する」で確定（破棄で元に戻せます）')) {
+        return;
+      }
+      let changed = false;
+      masterSongs.forEach(t => {
+        if (t[7] === songId && normalizeSpoilerVal(t[15]) > 0) {
+          t[15] = 0;
+          changed = true;
+        }
+      });
+      if (changed) {
+        initFormDatalists();
+        renderEditSongSearchResult();
+        checkUnsavedChanges();
+        refresh();
+      }
+    };
+
     function songObjToTuples(song, insertAfterTitleOrBaseId) {
       const tuples = [];
       const diffKeys = ['I', 'II', 'III', 'IV'];
@@ -182,6 +273,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
 
       const isNumericBase = typeof insertAfterTitleOrBaseId === 'number';
       const insertAfterTitle = typeof insertAfterTitleOrBaseId === 'string' ? insertAfterTitleOrBaseId : '';
+      const spVal = normalizeSpoilerVal(song.spoiler);
 
       diffKeys.forEach((diff, idx) => {
         const d = song.diffs[diff];
@@ -203,7 +295,10 @@ const DEFAULT_AP_PLUS_RECORDS = []
           0,
           '',
           song.version || DEFAULT_VERSION,
-          initId
+          initId,
+          (d.totalNotes !== undefined && !isNaN(d.totalNotes)) ? Number(d.totalNotes) : 0,
+          (d.slideNotes !== undefined && !isNaN(d.slideNotes)) ? Number(d.slideNotes) : 0,
+          spVal
         ]);
       });
       return tuples;
@@ -215,6 +310,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
       tuples.forEach(t => {
         const songId = t[7];
         const chartTitle = safeSongTitle(t[1]);
+        const spVal = normalizeSpoilerVal(t[15]);
         if (!map.has(songId)) {
           map.set(songId, {
             songId: t[7],
@@ -223,11 +319,15 @@ const DEFAULT_AP_PLUS_RECORDS = []
             pack: t[6],
             version: t[11],
             endOfSale: t[8] || 0,
+            spoiler: spVal,
             initId: (t[12] !== undefined && !isNaN(t[12])) ? Number(t[12]) : 999999,
             diffs: {}
           });
         }
         const group = map.get(songId);
+        if (spVal > (group.spoiler || 0)) {
+          group.spoiler = spVal;
+        }
         if (t[2] !== 'IV-α') {
           group.title = chartTitle;
         }
@@ -838,6 +938,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
         const initId = s[12];
         const totalNotes = (s[13] !== undefined && !isNaN(s[13])) ? Number(s[13]) : 0;
         const slideNotes = (s[14] !== undefined && !isNaN(s[14])) ? Number(s[14]) : 0;
+        const spoiler = normalizeSpoilerVal(s[15]);
 
         const record = userScores[id] || { score: 0, status: '' };
         const score = record.score || 0;
@@ -848,7 +949,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
 
         const chart = {
           id, title, diff, level, constant, notes, pack, songId, endOfSale,
-          version, initId, totalNotes, slideNotes,
+          version, initId, totalNotes, slideNotes, spoiler,
           score, status, rawRating,
           effectiveRating: rawRating,
           isExcluded: false,
@@ -1428,6 +1529,31 @@ const DEFAULT_AP_PLUS_RECORDS = []
     }
 
     function renderSongRow(c) {
+      if (c.isSpoilerMasked) {
+        const maskedTitle = formatSpoilerTitle(c.title);
+        return (
+          '<div class="song-row song-card spoiler-card" onclick="unlockSongSpoiler(\'' + escapeHtml(c.songId) + '\')">' +
+            '<div class="song-left-col">' +
+              '<div class="diff-badge diff-spoiler">' +
+                '<div>?</div>' +
+                '<div class="const-val">??.?</div>' +
+              '</div>' +
+              '<div class="song-meta">' +
+                '<div class="song-title-text spoiler-card-title">' + escapeHtml(maskedTitle) + '</div>' +
+                '<div class="song-sub-text">' +
+                  '<span class="ver-tag">v' + escapeHtml(c.version) + '</span>' +
+                  '<span>Lv.?</span>' +
+                  '<span class="song-pack-tag">' + escapeHtml(c.pack) + '</span>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="song-right-col">' +
+              '<span class="spoiler-unlock-pill">🙈 タップして解除</span>' +
+            '</div>' +
+          '</div>'
+        );
+      }
+
       const inB40 = currentCalc && currentCalc.b40Set ? currentCalc.b40Set.has(c.id) : false;
       const diffClass = getDiffClass(c.diff);
       const isApOrAbove = (c.status === 'AP' || c.status === 'AP+');
@@ -1497,41 +1623,70 @@ const DEFAULT_AP_PLUS_RECORDS = []
 
     function renderSongList() {
       const q = searchQuery.toLowerCase().trim();
-      const list = Object.values(currentCalc.chartMap).filter(c => {
-        if (!showDeleted && c.endOfSale === 1) return false;
+      const visibilityMap = getSongSpoilerVisibilityMap();
+      const seenSpoilerSongIds = new Set();
+      const hasDifficultyOrLevelOrConstFilter = (
+        filterDiffs.size > 0 ||
+        filterLevelExact !== '' || filterLevelMin !== '' || filterLevelMax !== '' ||
+        filterConstExact !== null || filterConstMin !== null || filterConstMax !== null ||
+        filterConst === '14' || filterConst === '13'
+      );
+
+      const list = [];
+      Object.values(currentCalc.chartMap).forEach(c => {
+        if (!showDeleted && c.endOfSale === 1) return;
+
+        const vis = visibilityMap.get(c.songId) || 'visible';
+        if (vis === 'hidden') return;
+
+        if (vis === 'spoiler') {
+          if (seenSpoilerSongIds.has(c.songId)) return;
+          if (hasDifficultyOrLevelOrConstFilter) return;
+          if (filterScoreMin !== null || filterScoreMax !== null) return;
+          if (filterStatus === 'FILLED' || filterStatus === 'B40') return;
+          if (q) {
+            const matchPack = c.pack.toLowerCase().includes(q);
+            const matchVer = c.version.toLowerCase().includes(q);
+            if (!matchPack && !matchVer) return;
+          }
+          seenSpoilerSongIds.add(c.songId);
+          list.push(Object.assign({}, c, { isSpoilerMasked: true }));
+          return;
+        }
+
         if (q) {
           const matchTitle = c.title.toLowerCase().includes(q);
           const matchId = c.songId.toLowerCase().includes(q);
           const matchPack = c.pack.toLowerCase().includes(q);
           const matchVer = c.version.toLowerCase().includes(q);
-          if (!matchTitle && !matchId && !matchPack && !matchVer) return false;
+          if (!matchTitle && !matchId && !matchPack && !matchVer) return;
         }
-        if (filterDiffs.size > 0 && !filterDiffs.has(c.diff)) return false;
+        if (filterDiffs.size > 0 && !filterDiffs.has(c.diff)) return;
 
         // Level filters
-        if (filterLevelExact !== '' && String(c.level) !== filterLevelExact) return false;
-        if (filterLevelMin !== '' && levelToValue(c.level) < levelToValue(filterLevelMin)) return false;
-        if (filterLevelMax !== '' && levelToValue(c.level) > levelToValue(filterLevelMax)) return false;
+        if (filterLevelExact !== '' && String(c.level) !== filterLevelExact) return;
+        if (filterLevelMin !== '' && levelToValue(c.level) < levelToValue(filterLevelMin)) return;
+        if (filterLevelMax !== '' && levelToValue(c.level) > levelToValue(filterLevelMax)) return;
 
         // Constant filters
-        if (filterConstExact !== null && Math.round(c.constant * 10) !== Math.round(filterConstExact * 10)) return false;
-        if (filterConstMin !== null && Math.round(c.constant * 10) < Math.round(filterConstMin * 10)) return false;
-        if (filterConstMax !== null && Math.round(c.constant * 10) > Math.round(filterConstMax * 10)) return false;
-        if (filterConst === '14' && c.constant < 14.0) return false;
-        if (filterConst === '13' && c.constant < 13.0) return false;
+        if (filterConstExact !== null && Math.round(c.constant * 10) !== Math.round(filterConstExact * 10)) return;
+        if (filterConstMin !== null && Math.round(c.constant * 10) < Math.round(filterConstMin * 10)) return;
+        if (filterConstMax !== null && Math.round(c.constant * 10) > Math.round(filterConstMax * 10)) return;
+        if (filterConst === '14' && c.constant < 14.0) return;
+        if (filterConst === '13' && c.constant < 13.0) return;
 
         // Score & Status exclusion filters (埋め作業用)
-        if (excludeApPlus && (c.score >= THEORY_SCORE || c.status === 'AP+')) return false;
-        if (excludeAp && (c.status === 'AP' || c.status === 'AP+' || c.score >= THEORY_SCORE)) return false;
-        if (excludeFc && (c.status === 'FC' || c.status === 'AP' || c.status === 'AP+' || c.score >= THEORY_SCORE)) return false;
-        if (excludeEx && c.score >= 1000000) return false;
-        if (excludePlayed && (c.score > 0 || !!c.status)) return false;
-        if (filterScoreMin !== null && c.score < filterScoreMin) return false;
-        if (filterScoreMax !== null && (c.score <= 0 || c.score > filterScoreMax)) return false;
-        if (filterStatus === 'FILLED' && c.score <= 0) return false;
-        if (filterStatus === 'B40' && !currentCalc.b40Set.has(c.id)) return false;
+        if (excludeApPlus && (c.score >= THEORY_SCORE || c.status === 'AP+')) return;
+        if (excludeAp && (c.status === 'AP' || c.status === 'AP+' || c.score >= THEORY_SCORE)) return;
+        if (excludeFc && (c.status === 'FC' || c.status === 'AP' || c.status === 'AP+' || c.score >= THEORY_SCORE)) return;
+        if (excludeEx && c.score >= 1000000) return;
+        if (excludePlayed && (c.score > 0 || !!c.status)) return;
+        if (filterScoreMin !== null && c.score < filterScoreMin) return;
+        if (filterScoreMax !== null && (c.score <= 0 || c.score > filterScoreMax)) return;
+        if (filterStatus === 'FILLED' && c.score <= 0) return;
+        if (filterStatus === 'B40' && !currentCalc.b40Set.has(c.id)) return;
 
-        return true;
+        list.push(c);
       });
 
       const isGroupedSort = ['PACK', 'TITLE', 'VERSION', 'CONST', 'SCORE'].includes(currentSort);
@@ -1606,7 +1761,12 @@ const DEFAULT_AP_PLUS_RECORDS = []
         }));
       } else if (currentSort === 'TITLE') {
         const titleCatMap = new Map();
+        const spoilerItems = [];
         list.forEach(c => {
+          if (c.isSpoilerMasked) {
+            spoilerItems.push(c);
+            return;
+          }
           const cat = getTitleCategory(c.title);
           if (!titleCatMap.has(cat)) titleCatMap.set(cat, []);
           titleCatMap.get(cat).push(c);
@@ -1624,6 +1784,15 @@ const DEFAULT_AP_PLUS_RECORDS = []
             badgeHtml: '',
             items: titleCatMap.get(cat)
           }));
+        if (spoilerItems.length > 0) {
+          spoilerItems.sort((a, b) => compareDefaultOrder(a, b));
+          groups.push({
+            id: 'title_spoiler_protected',
+            titleHtml: '🙈 ネタバレ保護中',
+            badgeHtml: '',
+            items: spoilerItems
+          });
+        }
       } else if (currentSort === 'VERSION') {
         const verMap = new Map();
         list.forEach(c => {
@@ -1640,7 +1809,12 @@ const DEFAULT_AP_PLUS_RECORDS = []
         }));
       } else if (currentSort === 'CONST') {
         const lvlMap = new Map();
+        const spoilerItems = [];
         list.forEach(c => {
+          if (c.isSpoilerMasked) {
+            spoilerItems.push(c);
+            return;
+          }
           const lvl = String(c.level);
           if (!lvlMap.has(lvl)) lvlMap.set(lvl, []);
           lvlMap.get(lvl).push(c);
@@ -1657,6 +1831,15 @@ const DEFAULT_AP_PLUS_RECORDS = []
           badgeHtml: '',
           items: lvlMap.get(lvl) || []
         }));
+        if (spoilerItems.length > 0) {
+          spoilerItems.sort((a, b) => compareDefaultOrder(a, b));
+          groups.push({
+            id: 'lvl_spoiler_protected',
+            titleHtml: '🙈 ネタバレ保護中',
+            badgeHtml: '',
+            items: spoilerItems
+          });
+        }
       } else if (currentSort === 'SCORE') {
         const tierMap = new Map();
         SCORE_GRADE_TIERS.forEach(t => tierMap.set(t.id, []));
@@ -2303,10 +2486,12 @@ const DEFAULT_AP_PLUS_RECORDS = []
           .filter(id => id && id !== editingChartId)
       );
 
-      // 理論値(1010000点 or AP+)達成済み かつ 未登録（または編集中譜面）のみを抽出
+      // 理論値(1010000点 or AP+)達成済み かつ 未登録（または編集中譜面）のみを抽出（ネタバレ保護中は除外）
+      const visMap = getSongSpoilerVisibilityMap();
       const eligibleCharts = ivCharts.filter(c => {
         const id = c[0];
         if (id === editingChartId) return true;
+        if ((visMap.get(c[7]) || 'visible') !== 'visible') return false;
         if (recordedChartIds.has(id)) return false;
         const s = userScores[id];
         return s && (s.score === THEORY_SCORE || s.status === 'AP+');
@@ -3118,7 +3303,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
         }
       }
       if (songDatalist) {
-        const ivSongs = masterSongs.filter(s => s[2] === 'IV');
+        const visMap = getSongSpoilerVisibilityMap();
+        const ivSongs = masterSongs.filter(s => s[2] === 'IV' && (visMap.get(s[7]) || 'visible') === 'visible');
         ivSongs.sort((a, b) => a[12] - b[12]);
         const seenTitles = new Set();
         const titles = [];
@@ -3129,6 +3315,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
           }
         });
         masterSongs.forEach(s => {
+          if ((visMap.get(s[7]) || 'visible') !== 'visible') return;
           if (!seenTitles.has(s[1])) {
             seenTitles.add(s[1]);
             titles.push(s[1]);
@@ -3433,7 +3620,9 @@ const DEFAULT_AP_PLUS_RECORDS = []
       }
 
       const groups = getSongGroups(masterSongs);
+      const visMap = getSongSpoilerVisibilityMap();
       const matched = groups.filter(g => {
+        if ((visMap.get(g.songId) || 'visible') !== 'visible') return false;
         const alphaTitle = getChartTitleFromSongObj(g, 'IV-α');
         return g.title.toLowerCase().includes(query) ||
           alphaTitle.toLowerCase().includes(query) ||
@@ -3894,6 +4083,71 @@ const DEFAULT_AP_PLUS_RECORDS = []
       const btnApply = document.getElementById('btnOfficialUpdateApply');
       if (btnApply) btnApply.style.display = 'inline-block';
 
+      // ネタバレ対象曲の検出（ネタバレ防止ON時のみ警告・3択を表示）
+      const spoilerPacks = [];
+      detectedNew.forEach(s => {
+        if (normalizeSpoilerVal(s.spoiler) > 0) {
+          const p = s.pack || DEFAULT_PACK;
+          if (!spoilerPacks.includes(p)) spoilerPacks.push(p);
+        }
+      });
+      detectedMod.forEach(m => {
+        if (normalizeSpoilerVal(m.song.spoiler) > 0) {
+          const hasLocalSpoiler = m.existingTuples.some(t => normalizeSpoilerVal(t[15]) > 0);
+          if (hasLocalSpoiler) {
+            const p = m.song.pack || DEFAULT_PACK;
+            if (!spoilerPacks.includes(p)) spoilerPacks.push(p);
+          }
+        }
+      });
+
+      const hasSpoilerInUpdate = spoilerProtectionEnabled && spoilerPacks.length > 0;
+      officialUpdatesState.spoilerPacks = spoilerPacks;
+      officialUpdatesState.hasSpoilerInUpdate = hasSpoilerInUpdate;
+      officialUpdatesState.spoilerMode = hasSpoilerInUpdate ? 'hide' : 'once';
+
+      const spoilerBanner = document.getElementById('officialUpdateSpoilerBanner');
+      const spoilerPacksEl = document.getElementById('officialUpdateSpoilerPacks');
+      if (spoilerBanner) {
+        if (hasSpoilerInUpdate) {
+          spoilerBanner.style.display = 'block';
+          if (spoilerPacksEl) {
+            spoilerPacksEl.textContent = '対象パック: ' + spoilerPacks.join(' / ');
+          }
+          updateSpoilerChoiceButtonsUI('hide');
+        } else {
+          spoilerBanner.style.display = 'none';
+        }
+      }
+
+      renderOfficialUpdateDiffLists();
+    }
+
+    function updateSpoilerChoiceButtonsUI(mode) {
+      document.querySelectorAll('.spoiler-choice-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
+      });
+    }
+
+    function isOfficialNewSongSpoiler(song) {
+      return normalizeSpoilerVal(song && song.spoiler) > 0;
+    }
+
+    function isOfficialModSongSpoiler(m) {
+      if (!m || !m.song || normalizeSpoilerVal(m.song.spoiler) <= 0) return false;
+      return m.existingTuples.some(t => normalizeSpoilerVal(t[15]) > 0);
+    }
+
+    function renderOfficialUpdateDiffLists() {
+      const { detectedNew, detectedMod, officialPackOrder, hasSpoilerInUpdate, spoilerMode } = officialUpdatesState;
+      const newListEl = document.getElementById('officialUpdateNewList');
+      const modListEl = document.getElementById('officialUpdateModList');
+      const newSec = document.getElementById('officialUpdateNewSection');
+      const modSec = document.getElementById('officialUpdateModSection');
+      const summaryText = document.getElementById('officialUpdateSummaryText');
+
+      const shouldMaskSpoiler = !!(hasSpoilerInUpdate && spoilerMode === 'hide');
+
       // Detect newly introduced packs
       const existingPacks = new Set(packOrder);
       const newPacksFound = [];
@@ -3908,22 +4162,42 @@ const DEFAULT_AP_PLUS_RECORDS = []
 
       // Summary text
       if (summaryText) {
-        let txt = '最新アプデ情報: （新規 ' + detectedNew.length + '曲 / 更新 ' + detectedMod.length + '曲';
-        if (newPacksFound.length > 0) {
-          txt += ' / 新パック: ' + newPacksFound.join(', ');
+        if (shouldMaskSpoiler) {
+          let txt = '最新アプデ情報: （ストーリーネタバレ対象パックを含む更新があります';
+          if (newPacksFound.length > 0) {
+            txt += ' / 新パック: ' + newPacksFound.join(', ');
+          }
+          txt += '）';
+          summaryText.textContent = txt;
+        } else {
+          let txt = '最新アプデ情報: （新規 ' + detectedNew.length + '曲 / 更新 ' + detectedMod.length + '曲';
+          if (newPacksFound.length > 0) {
+            txt += ' / 新パック: ' + newPacksFound.join(', ');
+          }
+          txt += '）';
+          summaryText.textContent = txt;
         }
-        txt += '）';
-        summaryText.textContent = txt;
       }
 
       // 1. Render New Songs
       if (newSec) newSec.style.display = detectedNew.length > 0 ? 'block' : 'none';
       const newCountEl = document.getElementById('officialUpdateNewCount');
-      if (newCountEl) newCountEl.textContent = detectedNew.length;
+      if (newCountEl) {
+        newCountEl.textContent = shouldMaskSpoiler ? 'ネタバレ保護中' : String(detectedNew.length);
+      }
 
       if (newListEl) {
         newListEl.innerHTML = '';
+        const spoilerNewPackMap = new Map();
+
         detectedNew.forEach((s, idx) => {
+          if (shouldMaskSpoiler && isOfficialNewSongSpoiler(s)) {
+            const p = s.pack || DEFAULT_PACK;
+            if (!spoilerNewPackMap.has(p)) spoilerNewPackMap.set(p, []);
+            spoilerNewPackMap.get(p).push(idx);
+            return;
+          }
+
           const card = document.createElement('div');
           card.className = 'update-card update-card-new';
 
@@ -3950,16 +4224,44 @@ const DEFAULT_AP_PLUS_RECORDS = []
             '<div class="update-diffs-pills">' + diffPillsHtml + '</div>';
           newListEl.appendChild(card);
         });
+
+        spoilerNewPackMap.forEach((indices, packName) => {
+          const card = document.createElement('div');
+          card.className = 'update-card update-card-new';
+          card.innerHTML =
+            '<div class="update-card-header">' +
+              '<label class="update-card-title-wrap">' +
+                '<input type="checkbox" class="chk-official-update-item" data-type="spoiler-new-pack" data-indices="' + indices.join(',') + '" checked>' +
+                '<span>🙈 ' + escapeHtml(packName) + '（ストーリー楽曲）</span>' +
+              '</label>' +
+              '<span class="update-badge update-badge-new">ネタバレ保護</span>' +
+            '</div>' +
+            '<div class="update-card-meta">' +
+              '<span>曲名・難易度は伏せたまま取り込みます（読み込み後、カードから解除可能）</span>' +
+            '</div>';
+          newListEl.appendChild(card);
+        });
       }
 
       // 2. Render Modified Songs
       if (modSec) modSec.style.display = detectedMod.length > 0 ? 'block' : 'none';
       const modCountEl = document.getElementById('officialUpdateModCount');
-      if (modCountEl) modCountEl.textContent = detectedMod.length;
+      if (modCountEl) {
+        modCountEl.textContent = shouldMaskSpoiler ? 'ネタバレ保護中' : String(detectedMod.length);
+      }
 
       if (modListEl) {
         modListEl.innerHTML = '';
+        const spoilerModPackMap = new Map();
+
         detectedMod.forEach((m, idx) => {
+          if (shouldMaskSpoiler && isOfficialModSongSpoiler(m)) {
+            const p = m.song.pack || DEFAULT_PACK;
+            if (!spoilerModPackMap.has(p)) spoilerModPackMap.set(p, []);
+            spoilerModPackMap.get(p).push(idx);
+            return;
+          }
+
           const card = document.createElement('div');
           card.className = 'update-card update-card-mod';
 
@@ -3990,6 +4292,23 @@ const DEFAULT_AP_PLUS_RECORDS = []
             '</div>';
           modListEl.appendChild(card);
         });
+
+        spoilerModPackMap.forEach((indices, packName) => {
+          const card = document.createElement('div');
+          card.className = 'update-card update-card-mod';
+          card.innerHTML =
+            '<div class="update-card-header">' +
+              '<label class="update-card-title-wrap">' +
+                '<input type="checkbox" class="chk-official-update-item" data-type="spoiler-mod-pack" data-indices="' + indices.join(',') + '" checked>' +
+                '<span>🙈 ' + escapeHtml(packName) + '（ストーリー楽曲の更新）</span>' +
+              '</label>' +
+              '<span class="update-badge update-badge-mod">ネタバレ保護</span>' +
+            '</div>' +
+            '<div class="update-card-meta">' +
+              '<span>曲名・変更詳細は伏せたまま反映します</span>' +
+            '</div>';
+          modListEl.appendChild(card);
+        });
       }
 
       // Attach checkbox listeners to recalculate total
@@ -4002,10 +4321,20 @@ const DEFAULT_AP_PLUS_RECORDS = []
 
     function updateOfficialUpdateApplyButton() {
       const chks = document.querySelectorAll('.chk-official-update-item:checked');
-      const count = chks.length;
+      const shouldMaskSpoiler = !!(officialUpdatesState.hasSpoilerInUpdate && officialUpdatesState.spoilerMode === 'hide');
+      let count = 0;
+      chks.forEach(chk => {
+        const type = chk.getAttribute('data-type');
+        if (type === 'spoiler-new-pack' || type === 'spoiler-mod-pack') {
+          const indicesStr = chk.getAttribute('data-indices') || '';
+          count += indicesStr ? indicesStr.split(',').filter(Boolean).length : 0;
+        } else {
+          count += 1;
+        }
+      });
       const btn = document.getElementById('btnOfficialUpdateApply');
       if (btn) {
-        btn.textContent = '✓ 反映する (計 ' + count + '曲)';
+        btn.textContent = shouldMaskSpoiler ? '✓ 選択項目を反映する' : ('✓ 反映する (計 ' + count + '曲)');
         btn.disabled = count === 0;
       }
     }
@@ -4075,21 +4404,56 @@ const DEFAULT_AP_PLUS_RECORDS = []
       const chks = document.querySelectorAll('.chk-official-update-item:checked');
       if (chks.length === 0) return;
 
-      const { detectedNew, detectedMod, officialSongs, officialPackOrder } = officialUpdatesState;
+      const { detectedNew, detectedMod, officialSongs, officialPackOrder, hasSpoilerInUpdate, spoilerMode } = officialUpdatesState;
+
+      // 「今後ネタバレ可」選択時はネタバレ防止設定をOFFにする
+      if (hasSpoilerInUpdate && spoilerMode === 'always') {
+        spoilerProtectionEnabled = false;
+        localStorage.setItem(SPOILER_PROTECTION_KEY, 'false');
+        const chkSpoiler = document.getElementById('chkSpoilerProtection');
+        if (chkSpoiler) chkSpoiler.checked = false;
+      }
+
+      // ネタバレ列に値を保持するか（ネタバレ防止ON かつ 今回「隠す」選択時のみ）
+      const shouldKeepSpoilerFlag = !!(spoilerProtectionEnabled && spoilerMode === 'hide');
+
       let appliedCount = 0;
       const newPacks = [];
 
-      // 1. Process Checked New Songs
-      let maxInitId = masterSongs.length;
+      const checkedNewIndices = [];
+      const checkedModIndices = [];
       chks.forEach(chk => {
         const type = chk.getAttribute('data-type');
-        const idx = parseInt(chk.getAttribute('data-index'), 10);
+        if (type === 'new') {
+          const idx = parseInt(chk.getAttribute('data-index'), 10);
+          if (!isNaN(idx)) checkedNewIndices.push(idx);
+        } else if (type === 'spoiler-new-pack') {
+          const str = chk.getAttribute('data-indices') || '';
+          str.split(',').forEach(s => {
+            const idx = parseInt(s, 10);
+            if (!isNaN(idx)) checkedNewIndices.push(idx);
+          });
+        } else if (type === 'mod') {
+          const idx = parseInt(chk.getAttribute('data-index'), 10);
+          if (!isNaN(idx)) checkedModIndices.push(idx);
+        } else if (type === 'spoiler-mod-pack') {
+          const str = chk.getAttribute('data-indices') || '';
+          str.split(',').forEach(s => {
+            const idx = parseInt(s, 10);
+            if (!isNaN(idx)) checkedModIndices.push(idx);
+          });
+        }
+      });
 
-        if (type === 'new' && detectedNew[idx]) {
+      // 1. Process Checked New Songs
+      let maxInitId = masterSongs.length;
+      checkedNewIndices.forEach(idx => {
+        if (detectedNew[idx]) {
           const song = detectedNew[idx];
           const songInitId = (song.initId !== undefined && !isNaN(song.initId))
             ? Number(song.initId)
             : (++maxInitId);
+          const spVal = shouldKeepSpoilerFlag ? normalizeSpoilerVal(song.spoiler) : 0;
 
           const diffKeys = DIFF_KEYS_DESC;
 
@@ -4111,7 +4475,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
               song.version || DEFAULT_VERSION,
               songInitId,
               (dObj.totalNotes !== undefined && !isNaN(dObj.totalNotes)) ? Number(dObj.totalNotes) : 0,
-              (dObj.slideNotes !== undefined && !isNaN(dObj.slideNotes)) ? Number(dObj.slideNotes) : 0
+              (dObj.slideNotes !== undefined && !isNaN(dObj.slideNotes)) ? Number(dObj.slideNotes) : 0,
+              spVal
             ]);
           });
 
@@ -4123,11 +4488,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
       });
 
       // 2. Process Checked Modified Songs
-      chks.forEach(chk => {
-        const type = chk.getAttribute('data-type');
-        const idx = parseInt(chk.getAttribute('data-index'), 10);
-
-        if (type === 'mod' && detectedMod[idx]) {
+      checkedModIndices.forEach(idx => {
+        if (detectedMod[idx]) {
           const m = detectedMod[idx];
           const officialSong = m.song;
           const existingTuples = m.existingTuples;
@@ -4139,6 +4501,9 @@ const DEFAULT_AP_PLUS_RECORDS = []
             s[11] = officialSong.version || s[11];
             if (officialSong.endOfSale !== undefined) {
               s[8] = Number(officialSong.endOfSale) || 0;
+            }
+            if (!shouldKeepSpoilerFlag) {
+              s[15] = 0;
             }
 
             // Update constants / levels / notes if revised
@@ -4163,6 +4528,7 @@ const DEFAULT_AP_PLUS_RECORDS = []
             const exists = existingTuples.some(t => t[2] === diff);
             if (d && !isNaN(d.constant) && Number(d.constant) > 0 && !exists) {
               const baseTuple = existingTuples[0];
+              const spVal = shouldKeepSpoilerFlag ? normalizeSpoilerVal(baseTuple[15]) : 0;
               const newTuple = [
                 baseTuple[7] + '_' + diff,
                 getChartTitleFromSongObj(officialSong, diff) || baseTuple[1],
@@ -4178,7 +4544,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
                 officialSong.version || baseTuple[11],
                 (baseTuple[12] || 0),
                 (d.totalNotes !== undefined && !isNaN(d.totalNotes)) ? Number(d.totalNotes) : 0,
-                (d.slideNotes !== undefined && !isNaN(d.slideNotes)) ? Number(d.slideNotes) : 0
+                (d.slideNotes !== undefined && !isNaN(d.slideNotes)) ? Number(d.slideNotes) : 0,
+                spVal
               ];
               masterSongs.push(newTuple);
             }
@@ -4768,7 +5135,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
         config: {
           packOrder: packOrder,
           statsScope: currentStatsScope,
-          showApPlusDate: showApPlusDate
+          showApPlusDate: showApPlusDate,
+          spoilerProtection: spoilerProtectionEnabled
         }
       };
 
@@ -4852,7 +5220,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
                   song.version || DEFAULT_VERSION,
                   songInitId,
                   (diffObj.totalNotes !== undefined && !isNaN(diffObj.totalNotes)) ? Number(diffObj.totalNotes) : 0,
-                  (diffObj.slideNotes !== undefined && !isNaN(diffObj.slideNotes)) ? Number(diffObj.slideNotes) : 0
+                  (diffObj.slideNotes !== undefined && !isNaN(diffObj.slideNotes)) ? Number(diffObj.slideNotes) : 0,
+                  normalizeSpoilerVal(song.spoiler)
                 ]);
               });
             });
@@ -4896,6 +5265,12 @@ const DEFAULT_AP_PLUS_RECORDS = []
             if (d.config.showApPlusDate !== undefined) {
               showApPlusDate = !!d.config.showApPlusDate;
               localStorage.setItem(SHOW_DATE_KEY, String(showApPlusDate));
+            }
+            if (d.config.spoilerProtection !== undefined) {
+              spoilerProtectionEnabled = !!d.config.spoilerProtection;
+              localStorage.setItem(SPOILER_PROTECTION_KEY, String(spoilerProtectionEnabled));
+              const chkSpoiler = document.getElementById('chkSpoilerProtection');
+              if (chkSpoiler) chkSpoiler.checked = spoilerProtectionEnabled;
             }
           }
 
@@ -4950,7 +5325,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
         config: {
           packOrder: packOrder,
           statsScope: currentStatsScope,
-          showApPlusDate: showApPlusDate
+          showApPlusDate: showApPlusDate,
+          spoilerProtection: spoilerProtectionEnabled
         }
       };
 
@@ -5600,7 +5976,8 @@ const DEFAULT_AP_PLUS_RECORDS = []
                   song.version || DEFAULT_VERSION,
                   songInitId,
                   (d.totalNotes !== undefined && !isNaN(d.totalNotes)) ? Number(d.totalNotes) : 0,
-                  (d.slideNotes !== undefined && !isNaN(d.slideNotes)) ? Number(d.slideNotes) : 0
+                  (d.slideNotes !== undefined && !isNaN(d.slideNotes)) ? Number(d.slideNotes) : 0,
+                  spoilerProtectionEnabled ? normalizeSpoilerVal(song.spoiler) : 0
                 ]);
               });
             });
@@ -5907,7 +6284,32 @@ const DEFAULT_AP_PLUS_RECORDS = []
       });
     }
 
+    function initSpoilerProtectionUI() {
+      const chkSpoiler = document.getElementById('chkSpoilerProtection');
+      if (chkSpoiler) {
+        chkSpoiler.checked = spoilerProtectionEnabled;
+        chkSpoiler.addEventListener('change', (e) => {
+          spoilerProtectionEnabled = e.target.checked;
+          localStorage.setItem(SPOILER_PROTECTION_KEY, String(spoilerProtectionEnabled));
+          initFormDatalists();
+          renderEditSongSearchResult();
+          refresh();
+          showSaveToast(spoilerProtectionEnabled ? '🙈 ネタバレ防止をONにしました' : '🔓 ネタバレ防止をOFFにしました');
+        });
+      }
+
+      document.querySelectorAll('.spoiler-choice-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const mode = btn.getAttribute('data-mode') || 'hide';
+          officialUpdatesState.spoilerMode = mode;
+          updateSpoilerChoiceButtonsUI(mode);
+          renderOfficialUpdateDiffLists();
+        });
+      });
+    }
+
     initTheme();
+    initSpoilerProtectionUI();
     loadPackOrder();
     const hasCachedMaster = loadMasterSongs();
     loadInitialScores();

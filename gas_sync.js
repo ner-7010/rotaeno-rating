@@ -164,7 +164,8 @@ function writeSongsSheet(ss, songs) {
     'II_total_notes', 'II_slide_notes',
     'III_total_notes', 'III_slide_notes',
     'IV_total_notes', 'IV_slide_notes',
-    'IV-α_total_notes', 'IV-α_slide_notes'
+    'IV-α_total_notes', 'IV-α_slide_notes',
+    'ネタバレ'
   ];
   const rows = [headers];
 
@@ -175,6 +176,7 @@ function writeSongsSheet(ss, songs) {
     const rawTitleAlpha = s.titleAlpha || (d['IV-α'] && d['IV-α'].title) || '';
     const titleAlphaStr = (rawTitleAlpha && rawTitleAlpha !== s.title) ? safeFormatTitleForSheet(rawTitleAlpha) : '';
     const isEndOfSale = (s.endOfSale === 1 || s.endOfSale === true || String(s.endOfSale) === '1') ? 1 : 0;
+    const spoilerVal = (s.spoiler !== undefined && s.spoiler !== null && s.spoiler !== '' && !isNaN(s.spoiler) && Number(s.spoiler) > 0) ? Math.floor(Number(s.spoiler)) : '';
     rows.push([
       orderNo,
       titleStr,
@@ -202,7 +204,8 @@ function writeSongsSheet(ss, songs) {
       d['IV'] ? (d['IV'].totalNotes || '') : '',
       d['IV'] ? (d['IV'].slideNotes || '') : '',
       d['IV-α'] ? (d['IV-α'].totalNotes || '') : '',
-      d['IV-α'] ? (d['IV-α'].slideNotes || '') : ''
+      d['IV-α'] ? (d['IV-α'].slideNotes || '') : '',
+      spoilerVal
     ]);
   });
 
@@ -212,6 +215,7 @@ function writeSongsSheet(ss, songs) {
     sheet.getRange(1, 1, rows.length, headers.length).setValues(rows);
     sheet.getRange(1, 1, rows.length, 1).setHorizontalAlignment('center');
     sheet.getRange(1, 6, rows.length, 1).setHorizontalAlignment('center');
+    sheet.getRange(1, 28, rows.length, 1).setHorizontalAlignment('center');
   } else {
     sheet.getRange(1, 1, 1, headers.length).setValues(rows);
   }
@@ -256,6 +260,7 @@ function readSongsSheet(ss) {
   const colSlideIV = headers.findIndex(h => /^(IV_slide_notes|IV_slide)$/i.test(h));
   const colTotalIVAlpha = headers.findIndex(h => /^(IV-α_total_notes|IV-a_total_notes|IV-α_total|IV-a_total)$/i.test(h));
   const colSlideIVAlpha = headers.findIndex(h => /^(IV-α_slide_notes|IV-a_slide_notes|IV-α_slide|IV-a_slide)$/i.test(h));
+  const colSpoiler = headers.findIndex(h => /^(ネタバレ|spoiler|ネタバレフラグ)$/i.test(h));
 
   const hasOrderCol = colOrder !== -1;
   const idxTitle = colTitle !== -1 ? colTitle : (hasOrderCol ? 1 : 0);
@@ -301,6 +306,14 @@ function readSongsSheet(ss) {
       }
     }
 
+    let spoiler = 0;
+    if (colSpoiler !== -1) {
+      const spVal = row[colSpoiler];
+      if (spVal !== '' && spVal !== null && spVal !== undefined && !isNaN(spVal) && Number(spVal) > 0) {
+        spoiler = Math.floor(Number(spVal));
+      }
+    }
+
     const diffs = {};
     function parseDiff(cIdx, lIdx, key, tIdx = -1, sIdx = -1) {
       if (cIdx !== -1 && row[cIdx] !== '' && !isNaN(row[cIdx])) {
@@ -343,6 +356,7 @@ function readSongsSheet(ss) {
       version: String((disp && disp[idxVer]) || row[idxVer] || '(バージョン未設定)'),
       songId: String((disp && disp[idxSongId]) || row[idxSongId] || ('song_' + i)),
       endOfSale: endOfSale,
+      spoiler: spoiler,
       diffs: diffs
     });
   }
@@ -463,6 +477,7 @@ function writeConfigSheet(ss, config) {
     ['packOrder', JSON.stringify(config.packOrder || []), 'ソングパック表示順序 (JSON)'],
     ['statsScope', String(config.statsScope || 'ALL'), 'マイページ統計対象スコープ (ALL / IN_GAME)'],
     ['showApPlusDate', String(config.showApPlusDate !== false), '理論値一覧の日付列表示設定 (true / false)'],
+    ['spoilerProtection', String(config.spoilerProtection !== false), 'メインストーリー等のネタバレ防止機能 (true / false)'],
     ['lastSyncedAt', String(config.lastSyncedAt || ''), '最終同期日時 (自動更新)']
   ];
 
@@ -487,6 +502,8 @@ function readConfigSheet(ss) {
       config.statsScope = String(val);
     } else if (key === 'showApPlusDate') {
       config.showApPlusDate = (val === 'true' || val === true);
+    } else if (key === 'spoilerProtection') {
+      config.spoilerProtection = (val === 'true' || val === true);
     } else if (key === 'lastSyncedAt') {
       config.lastSyncedAt = String(val);
     }
